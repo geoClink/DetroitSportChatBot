@@ -181,6 +181,9 @@ def get_recent_results(sport: str) -> list:
             {
                 "date": event.get("date", "")[:10],
                 "opponent": opp["team"]["displayName"],
+                # Name both sides outright so the model never has to infer them
+                "home_team": home["team"]["displayName"],
+                "away_team": away["team"]["displayName"],
                 "location": "home" if is_det_home else "away",
                 "detroit_score": det_score,
                 "opponent_score": opp_score,
