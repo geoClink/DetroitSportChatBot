@@ -35,7 +35,7 @@ TEST_CASES = [
     # --- Live data: the bot should call a tool and report what it returns ---
     {"category": "live", "question": "Are there any NHL games today?", "expects": "Uses live NHL score data, or says there are no games today."},
     {"category": "live", "question": "What is the Lions score right now?", "expects": "Uses live NFL data, or says the Lions are not playing right now."},
-    {"category": "live", "question": "Are the Tigers playing today?", "expects": "Uses live MLB data, or says the Tigers are not playing today."},
+    {"category": "live", "question": "Are the Tigers playing today?", "expects": "Answers yes or no in the first sentence. If yes, gives the opponent and start time; if no, gives the next game. Uses live MLB or schedule data. FAIL if it only shows a table or status without a clear yes/no."},
     {"category": "live", "question": "Did the Pistons play last night?", "expects": "Uses recent results data to say whether the Pistons played and the result."},
     {"category": "live", "question": "Who's playing tonight in Detroit?", "expects": "Checks today's games for Detroit teams and lists them, or says none are playing."},
     {"category": "live", "question": "Where do the Red Wings sit in the standings?", "expects": "Uses standings data and gives the Red Wings' position."},

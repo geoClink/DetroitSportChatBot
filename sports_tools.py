@@ -1,5 +1,10 @@
 import time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
 import requests
+
+DETROIT_TIMEZONE = ZoneInfo("America/Detroit")
 
 # Simple cache: stores {url: (timestamp, data)}
 _cache: dict = {}
@@ -29,6 +34,22 @@ def _fetch_espn(url: str) -> dict:
     return data
 
 
+def _to_detroit_time(espn_date: str) -> str:
+    """Convert an ESPN UTC timestamp like '2026-04-01T17:10Z' to Detroit local time.
+
+    Returns '' if the timestamp is missing or in an unexpected format, so a
+    bad date never breaks the whole tool result.
+    """
+    for timestamp_format in ("%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            utc_time = datetime.strptime(espn_date, timestamp_format).replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        local_time = utc_time.astimezone(DETROIT_TIMEZONE)
+        return local_time.strftime("%a %b %d, %I:%M %p %Z").replace(" 0", " ")
+    return ""
+
+
 def _get_scores(sport_path: str, league: str) -> list:
     """Fetch scores from an ESPN scoreboard endpoint."""
     url = f"https://site.api.espn.com/apis/site/v2/sports/{sport_path}/{league}/scoreboard"
@@ -48,6 +69,7 @@ def _get_scores(sport_path: str, league: str) -> list:
                 "home_score": home.get("score", "0"),
                 "away_score": away.get("score", "0"),
                 "status": competition["status"]["type"]["description"],
+                "start_time_detroit": _to_detroit_time(event.get("date", "")),
             }
         )
     return games
@@ -128,6 +150,7 @@ def get_schedule(sport: str) -> list:
             upcoming.append(
                 {
                     "date": event.get("date", ""),
+                    "start_time_detroit": _to_detroit_time(event.get("date", "")),
                     "name": event.get("name", ""),
                     "home": home["team"]["displayName"],
                     "away": away["team"]["displayName"],
@@ -505,22 +528,22 @@ def get_box_score(sport: str) -> list:
 tools = [
     {
         "name": "get_nfl_scores",
-        "description": "Get current NFL scores and game statuses",
+        "description": "Get today's NFL scoreboard: every game today with teams, score, status, and start time in Detroit time",
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
         "name": "get_nba_scores",
-        "description": "Get current NBA scores and game statuses",
+        "description": "Get today's NBA scoreboard: every game today with teams, score, status, and start time in Detroit time",
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
         "name": "get_mlb_scores",
-        "description": "Get current MLB scores and game statuses",
+        "description": "Get today's MLB scoreboard: every game today with teams, score, status, and start time in Detroit time",
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
         "name": "get_nhl_scores",
-        "description": "Get current NHL scores and game statuses",
+        "description": "Get today's NHL scoreboard: every game today with teams, score, status, and start time in Detroit time",
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
