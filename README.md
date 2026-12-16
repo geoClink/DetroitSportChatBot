@@ -21,6 +21,7 @@ Response quality was measured and improved using an automated eval pipeline — 
 - Today's date is added to the system prompt, so "this year" questions aren't answered with an old season
 - ESPN responses cached 30 seconds
 - Rate limiting (10 requests/minute) with resend prompt
+- Claude answers automatically when the shared Groq key hits its limit (needs `ANTHROPIC_API_KEY` on the server)
 - Graceful error messages for rate limits, invalid keys, and decommissioned models
 - API key stored server-side only — never exposed to the browser
 - 16 pytest tests covering ESPN API shape, tool dispatch, Detroit dates, standings order and eval resume

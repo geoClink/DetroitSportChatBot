@@ -232,6 +232,23 @@ def transcribe(audio_file, groq_key: str) -> str:
         return ""
 
 
+def answer_with_backup(messages: list, provider: str, api_key: str):
+    """Stream an answer, switching to Claude if the shared Groq key hits its limit.
+
+    Visitors using their own key never switch, so their choice of model is kept.
+    Yields {"restart": True} on a switch, so a half-written answer can be cleared.
+    """
+    backup_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    uses_shared_groq = provider == "Groq" and api_key == os.environ.get("GROQ_API_KEY", "")
+    try:
+        yield from chat(messages, provider.lower(), api_key)
+    except groq.RateLimitError:
+        if not (uses_shared_groq and backup_key):
+            raise
+        yield {"restart": True}
+        yield from chat(messages, "anthropic", backup_key)
+
+
 def choose_suggestion(question: str) -> None:
     """Remember a clicked suggestion so this run treats it as typed input."""
     st.session_state.suggested_question = question
@@ -319,7 +336,14 @@ if user_input:
             thinking_placeholder.caption("Thinking")
 
             try:
-                for chunk in chat(trim_messages(st.session_state.messages), provider.lower(), api_key):
+                for chunk in answer_with_backup(trim_messages(st.session_state.messages), provider, api_key):
+                    if isinstance(chunk, dict) and "restart" in chunk:
+                        full_text = ""
+                        tools_called = []
+                        tool_placeholder.empty()
+                        text_placeholder.empty()
+                        st.toast("The free model is at its limit, so Claude is answering")
+                        continue
                     if isinstance(chunk, dict) and "tool" in chunk:
                         # Show which ESPN tool is being called
                         thinking_placeholder.empty()
