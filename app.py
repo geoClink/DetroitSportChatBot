@@ -186,7 +186,14 @@ with st.sidebar:
     st.divider()
     st.caption("Prompt Engineering")
     eval_data = load_eval_score()
-    if eval_data:
+    if eval_data and "pass_rate" in eval_data:
+        # Current format: pass/fail judges, stored as a 0-1 pass rate
+        overall_rate = eval_data["pass_rate"]
+        st.progress(overall_rate, text=f"Eval pass rate: {overall_rate:.0%}")
+        run_at = eval_data.get("run_at", "")[:10]
+        st.caption(f"Last run: {run_at} · {eval_data['total_cases']} test cases")
+    elif eval_data:
+        # Older results files used a 1-5 average score
         score = eval_data["average_score"]
         st.progress(score / 5, text=f"Eval score: {score:.1f} / 5")
         run_at = eval_data.get("run_at", "")[:10]

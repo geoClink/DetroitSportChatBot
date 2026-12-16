@@ -17,7 +17,8 @@ Response quality was measured and improved using an automated eval pipeline — 
 - Server-side API key powers the live demo with no setup required
 - Streaming responses word by word
 - Live sidebar shows any Detroit game happening today, updated every 5 minutes
-- Automated eval pipeline grades responses 1–5 — score displayed live in the sidebar
+- Automated eval pipeline: 30 test questions, separate pass/fail judges for hallucination and accuracy — pass rate displayed live in the sidebar
+- Today's date is added to the system prompt, so "this year" questions aren't answered with an old season
 - ESPN responses cached 30 seconds
 - Rate limiting (10 requests/minute) with resend prompt
 - Graceful error messages for rate limits, invalid keys, and decommissioned models
@@ -104,7 +105,12 @@ python -m pytest test_espn.py -v
 python eval.py
 ```
 
-Grades 8 test cases 1–5 and writes results to `eval_results.json`. Commit the file to update the score shown in the sidebar.
+Answers 30 test questions (live data, history, current-season, off-topic and tricky questions) using the real chatbot prompt and tools. Two separate judges grade each answer PASS or FAIL with a one-line reason:
+
+- **Hallucination** — did the answer invent anything not in the tool data or well-established facts?
+- **Accuracy** — did it meet the case's expectation, and stay current for "this year" questions?
+
+A case passes only if both judges pass it. Every case (answer, tools called, both verdicts and reasons) is saved to `eval_results.json`. Commit the file to update the pass rate shown in the sidebar.
 
 ---
 
@@ -144,6 +150,8 @@ The system prompt was iteratively improved using an automated eval pipeline:
 | v2 | 3.6/5 | Added examples and bad examples with XML tags |
 | v3 | 3.9/5 | Fixed grader context, improved edge case handling |
 | v4 | 4.1/5 | Added output format rules for live score responses |
+
+Versions 1–4 were graded on 8 questions with a single 1–5 grader. The eval now uses 30 questions and pass/fail judges, one per check, so new results are reported as a pass rate and aren't directly comparable to the scores above.
 
 ---
 

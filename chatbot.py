@@ -1,5 +1,6 @@
 import os
 import json
+from datetime import date
 import anthropic
 from groq import Groq
 from dotenv import load_dotenv
@@ -18,6 +19,7 @@ You have deep knowledge of all four major Detroit sports teams:
 
 When asked about current scores or games, use your tools to get live data.
 Never speculate or make up information about recent seasons or events. If you are unsure, say so honestly.
+Today's date is given at the end of this prompt. For "this year", "current" or "right now" questions, compare what you know against today's date. If your knowledge may be out of date, say so instead of presenting an old season as the current one.
 When asked about non-Detroit teams, give a brief 1-2 sentence answer then immediately redirect to Detroit.
 Keep answers under 200 words unless the question genuinely requires more detail.
 Be enthusiastic but professional — avoid excessive caps and exclamation marks.
@@ -65,7 +67,7 @@ titles in 1989 and 1990. Want to hear about Detroit basketball?</assistant>
 
 <example>
 <user>Who won the Super Bowl this year?</user>
-<assistant>The Philadelphia Eagles defeated the Kansas City Chiefs 40-22 in Super Bowl LIX on February 9, 2025. That is what I know from my training data — I do not have a tool for historical results so I will not add any speculation beyond that.</assistant>
+<assistant>The most recent Super Bowl I know about is Super Bowl LIX on February 9, 2025, when the Philadelphia Eagles beat the Kansas City Chiefs 40-22. Based on today's date, a newer Super Bowl may have been played since then, and I do not have a tool for past results, so I can't confirm this year's winner.</assistant>
 </example>
 
 </examples>
@@ -107,6 +109,16 @@ GORDIE HOWE!!! HE IS THE ABSOLUTE GOAT!!!</response>
 </bad_examples>"""
 
 
+def build_system_prompt(today: date | None = None) -> str:
+    """Return the system prompt with today's date appended.
+
+    The model has no clock, so without this it treats its training data
+    as "this year" and can present an old season as the current one.
+    """
+    current_date = today or date.today()
+    return f"{SYSTEM_PROMPT}\n\nToday's date is {current_date.strftime('%A, %B %d, %Y')}."
+
+
 def chat_anthropic(messages: list, api_key: str):
     client = anthropic.Anthropic(api_key=api_key)
 
@@ -119,7 +131,7 @@ def chat_anthropic(messages: list, api_key: str):
         with client.messages.stream(
             model="claude-sonnet-4-6",
             max_tokens=1000,
-            system=SYSTEM_PROMPT,
+            system=build_system_prompt(),
             tools=tools,
             messages=messages,
         ) as stream:
@@ -152,7 +164,7 @@ def chat_groq(messages: list, api_key: str):
     client = Groq(api_key=api_key)
 
     # Build messages in OpenAI format with system prompt
-    groq_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + messages
+    groq_messages = [{"role": "system", "content": build_system_prompt()}] + messages
 
     # Handle tool use
     response = client.chat.completions.create(
