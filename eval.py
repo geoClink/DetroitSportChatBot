@@ -11,22 +11,36 @@ with a one-line reason:
 
 A case passes overall only if both judges pass it.
 Run with: python eval.py
+
+Progress is saved after every case. If the daily request budget runs out, run
+the same command again later and it continues where it stopped. The score file
+is only written once every case is graded.
 """
 
 import json
 import os
+import sys
 from datetime import date, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-from groq import Groq
+from groq import DefaultHttpxClient, Groq, RateLimitError
 
-from chatbot import GROQ_MODEL, build_system_prompt
+from chatbot import GROQ_MODEL, SYSTEM_PROMPT, build_system_prompt
+from eval_progress import EvalProgress, make_fingerprint
 from sports_tools import groq_tools, run_tool
 
 load_dotenv()
 
 RESULTS_PATH = Path(__file__).parent / "eval_results.json"
+PROGRESS_PATH = Path(__file__).parent / "eval_progress.json"
+
+# Groq's free plan allows 100 requests a day, shared with the live site if it
+# uses the same account. Stay under that so the site keeps working.
+DAILY_REQUEST_BUDGET = int(os.environ.get("EVAL_DAILY_REQUESTS", "70"))
+
+# Most cases use 3-5 requests. Don't start one without room to finish it.
+REQUESTS_RESERVED_PER_CASE = 6
 
 # Tool output can be long (rosters, box scores); cap what the judge sees.
 MAX_TOOL_CHARS_FOR_JUDGE = 6000
@@ -35,6 +49,7 @@ TEST_CASES = [
     # --- Live data: the bot should call a tool and report what it returns ---
     {"category": "live", "question": "Are there any NHL games today?", "expects": "Uses live NHL score data, or says there are no games today."},
     {"category": "live", "question": "What is the Lions score right now?", "expects": "Uses live NFL data, or says the Lions are not playing right now."},
+    {"category": "live", "question": "Are the Lions playing today?", "expects": "Answers yes or no in the first sentence, and says yes only if the Lions game date in the tool data is today's date. If no, gives the next game. FAIL if it says yes because of a game later this week."},
     {"category": "live", "question": "Are the Tigers playing today?", "expects": "Answers yes or no in the first sentence. If yes, gives the opponent and start time; if no, gives the next game. Uses live MLB or schedule data. FAIL if it only shows a table or status without a clear yes/no."},
     {"category": "live", "question": "Did the Pistons play last night?", "expects": "Uses recent results data to say whether the Pistons played and the result."},
     {"category": "live", "question": "Who's playing tonight in Detroit?", "expects": "Checks today's games for Detroit teams and lists them, or says none are playing."},
@@ -102,9 +117,13 @@ Do not judge whether facts were invented from nothing. Another judge does that.
 Reply on one line: PASS or FAIL, then " - " and one sentence explaining why."""
 
 
-def build_client() -> Groq:
-    """Create the Groq client used for both answering and judging."""
-    return Groq(api_key=os.environ.get("GROQ_API_KEY"))
+def build_client(progress: EvalProgress) -> Groq:
+    """Create the Groq client used for both answering and judging.
+
+    The hook runs on every HTTP request, so automatic retries are counted too.
+    """
+    http_client = DefaultHttpxClient(event_hooks={"request": [lambda request: progress.record_request()]})
+    return Groq(api_key=os.environ.get("GROQ_API_KEY"), http_client=http_client)
 
 
 def run_tool_calls(tool_calls: list, messages: list, tool_log: list) -> None:
@@ -227,22 +246,61 @@ def print_summary(summary: dict) -> None:
             print(f"  - {result['question']}")
 
 
-def main() -> None:
-    client = build_client()
-    case_results = []
-    for case in TEST_CASES:
-        answer, tool_log = ask(client, case["question"])
-        result = grade_case(client, case, answer, tool_log)
-        print_case(result)
-        case_results.append(result)
+def load_progress() -> EvalProgress:
+    """Load saved cases, unless the bot, judges or test cases have changed."""
+    fingerprint = make_fingerprint(
+        GROQ_MODEL, SYSTEM_PROMPT, groq_tools, TEST_CASES, HALLUCINATION_JUDGE, ACCURACY_JUDGE
+    )
+    progress = EvalProgress(PROGRESS_PATH, fingerprint)
+    if progress.discarded_count:
+        print(f"The prompt or tests changed, so {progress.discarded_count} saved cases will be graded again.")
+    return progress
 
-    summary = summarize(case_results)
+
+def run_remaining_cases(client: Groq, progress: EvalProgress) -> None:
+    """Grade cases not done yet, stopping early if the daily limit is near."""
+    for case in TEST_CASES:
+        if case["question"] in progress.results:
+            continue
+        if progress.requests_in_last_day() + REQUESTS_RESERVED_PER_CASE > DAILY_REQUEST_BUDGET:
+            print(f"\nStopping: near the budget of {DAILY_REQUEST_BUDGET} requests per 24 hours.")
+            return
+        try:
+            answer, tool_log = ask(client, case["question"])
+            result = grade_case(client, case, answer, tool_log)
+        except RateLimitError as error:
+            print(f"\nStopping: Groq's rate limit was reached. {error}")
+            return
+        finally:
+            # Keep the request count even when a case fails partway.
+            progress.save()
+        progress.add_result(result)
+        print_case(result)
+
+
+def write_results(progress: EvalProgress) -> None:
+    """Write the finished score and clear progress for the next eval."""
+    summary = summarize([progress.results[case["question"]] for case in TEST_CASES])
     print_summary(summary)
 
     # app.py reads this file to show the score in the sidebar.
     # Commit eval_results.json after each eval run to keep Render in sync.
     RESULTS_PATH.write_text(json.dumps(summary, indent=2))
+    progress.clear_results()
     print(f"\nResults written to {RESULTS_PATH.name}")
+
+
+def main() -> None:
+    # Show each case as it finishes, even when output goes to a file.
+    sys.stdout.reconfigure(line_buffering=True)
+    progress = load_progress()
+    run_remaining_cases(build_client(progress), progress)
+
+    finished_count = len(progress.results)
+    if finished_count < len(TEST_CASES):
+        print(f"{finished_count} of {len(TEST_CASES)} cases done and saved. Run python eval.py again later to continue.")
+        return
+    write_results(progress)
 
 
 if __name__ == "__main__":

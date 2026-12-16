@@ -17,7 +17,7 @@ Response quality was measured and improved using an automated eval pipeline — 
 - Server-side API key powers the live demo with no setup required
 - Streaming responses word by word
 - Live sidebar shows any Detroit game happening today, updated every 5 minutes
-- Automated eval pipeline: 30 test questions, separate pass/fail judges for hallucination and accuracy — pass rate displayed live in the sidebar
+- Automated eval pipeline: 31 test questions, separate pass/fail judges for hallucination and accuracy — pass rate displayed live in the sidebar
 - Today's date is added to the system prompt, so "this year" questions aren't answered with an old season
 - ESPN responses cached 30 seconds
 - Rate limiting (10 requests/minute) with resend prompt
@@ -105,12 +105,14 @@ python -m pytest test_espn.py -v
 python eval.py
 ```
 
-Answers 30 test questions (live data, history, current-season, off-topic and tricky questions) using the real chatbot prompt and tools. Two separate judges grade each answer PASS or FAIL with a one-line reason:
+Answers 31 test questions (live data, history, current-season, off-topic and tricky questions) using the real chatbot prompt and tools. Two separate judges grade each answer PASS or FAIL with a one-line reason:
 
 - **Hallucination** — did the answer invent anything not in the tool data or well-established facts?
 - **Accuracy** — did it meet the case's expectation, and stay current for "this year" questions?
 
 A case passes only if both judges pass it. Every case (answer, tools called, both verdicts and reasons) is saved to `eval_results.json`. Commit the file to update the pass rate shown in the sidebar.
+
+A full run needs more requests than Groq's free plan allows in a day. The eval saves after every question and stops at 70 requests per 24 hours, so run the same command again the next day to continue. On a paid plan, raise the limit with `EVAL_DAILY_REQUESTS=500 python eval.py`.
 
 ---
 
@@ -122,6 +124,7 @@ DetroitSportChatBot/
 ├── chatbot.py          # Anthropic and Groq API logic — tool-use loop and streaming
 ├── sports_tools.py     # 16 ESPN API functions, tool schemas, run_tool dispatch
 ├── eval.py             # Automated prompt evaluation and grading
+├── eval_progress.py    # Saves eval progress and counts daily requests
 ├── eval_results.json   # Most recent eval score (commit after running eval.py)
 ├── test_espn.py        # Pytest tests for ESPN tools and dispatch
 ├── requirements.txt    # Dependencies
