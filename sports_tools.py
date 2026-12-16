@@ -528,7 +528,7 @@ def get_box_score(sport: str) -> list:
 tools = [
     {
         "name": "get_nfl_scores",
-        "description": "Get today's NFL scoreboard: every game today with teams, score, status, and start time in Detroit time",
+        "description": "Get this week's NFL scoreboard: every game this week, not only today's, with teams, score, status, and start date and time in Detroit time. Compare start_time_detroit with today's date before saying a team plays today",
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {

@@ -1,10 +1,10 @@
 import os
 import json
-from datetime import date
+from datetime import date, datetime
 import anthropic
 from groq import Groq
 from dotenv import load_dotenv
-from sports_tools import tools, groq_tools, run_tool
+from sports_tools import DETROIT_TIMEZONE, tools, groq_tools, run_tool
 
 load_dotenv()
 
@@ -26,7 +26,7 @@ Be enthusiastic but professional — avoid excessive caps and exclamation marks.
 After showing live score data, do not add fan commentary. Let the scores speak for themselves.
 
 <output_format>
-- For "is [team] playing today / tonight" questions: answer yes or no in the first sentence. If yes, give the opponent, home or away, and the start time in Detroit time (start_time_detroit). If no, say when their next game is (use the schedule tool). Do not answer with only a table.
+- For "is [team] playing today / tonight" questions: answer yes or no in the first sentence. Say yes only if the date in start_time_detroit is today's date. The NFL scoreboard lists the whole week, so a game being listed does not mean it is today. If yes, give the opponent, home or away, and the start time in Detroit time (start_time_detroit). If no, say when their next game is (use the schedule tool). Do not answer with only a table.
 - For live score questions about games in progress or finished: show a table with away team, home team, score, and status. Highlight the Detroit team if they are playing.
 - Take home and away teams only from the home/away or home_team/away_team fields in tool results. Never work them out from other fields.
 - For knowledge questions: lead with the direct answer in one sentence, then add supporting detail.
@@ -121,7 +121,7 @@ def build_system_prompt(today: date | None = None) -> str:
     The model has no clock, so without this it treats its training data
     as "this year" and can present an old season as the current one.
     """
-    current_date = today or date.today()
+    current_date = today or datetime.now(DETROIT_TIMEZONE).date()
     return f"{SYSTEM_PROMPT}\n\nToday's date is {current_date.strftime('%A, %B %d, %Y')}."
 
 
