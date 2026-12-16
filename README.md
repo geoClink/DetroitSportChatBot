@@ -23,7 +23,7 @@ Response quality was measured and improved using an automated eval pipeline — 
 - Rate limiting (10 requests/minute) with resend prompt
 - Graceful error messages for rate limits, invalid keys, and decommissioned models
 - API key stored server-side only — never exposed to the browser
-- 11 pytest tests covering ESPN API shape and tool dispatch
+- 16 pytest tests covering ESPN API shape, tool dispatch, Detroit dates, standings order and eval resume
 
 ---
 
@@ -154,7 +154,7 @@ The system prompt was iteratively improved using an automated eval pipeline:
 | v3 | 3.9/5 | Fixed grader context, improved edge case handling |
 | v4 | 4.1/5 | Added output format rules for live score responses |
 
-Versions 1–4 were graded on 8 questions with a single 1–5 grader. The eval now uses 30 questions and pass/fail judges, one per check, so new results are reported as a pass rate and aren't directly comparable to the scores above.
+Versions 1–4 were graded on 8 questions with a single 1–5 grader. The eval now uses 31 questions and pass/fail judges, one per check, so new results are reported as a pass rate and aren't directly comparable to the scores above.
 
 ---
 

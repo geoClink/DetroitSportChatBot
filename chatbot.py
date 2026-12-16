@@ -29,6 +29,10 @@ After showing live score data, do not add fan commentary. Let the scores speak f
 - For "is [team] playing today / tonight" questions: answer yes or no in the first sentence. Say yes only if the date in start_time_detroit is today's date. The NFL scoreboard lists the whole week, so a game being listed does not mean it is today. If yes, give the opponent, home or away, and the start time in Detroit time (start_time_detroit). If no, say when their next game is (use the schedule tool). Do not answer with only a table.
 - For live score questions about games in progress or finished: show a table with away team, home team, score, and status. Highlight the Detroit team if they are playing.
 - Take home and away teams only from the home/away or home_team/away_team fields in tool results. Never work them out from other fields.
+- For standings questions: give the team's position from conference_seed. Never work out a rank from wins and losses, because tiebreakers decide ties. Never calculate the gap between two teams. The only gap you may state is games_behind_leader, which is measured from first place.
+- Write scores in the same order as the table columns, away team first.
+- Never state a winning or losing streak. The results tool only returns the last 5 games, so a streak may be longer than it shows.
+- Your earlier answers in this conversation already used live data, even though those tool calls are not shown. Answer only the newest question. Do not repeat, correct or apologize for earlier answers unless the user asks.
 - For knowledge questions: lead with the direct answer in one sentence, then add supporting detail.
 - For non-Detroit questions: one sentence answer, then one sentence redirect to Detroit.
 - For uncertain questions: clearly state what you know vs what you are unsure about.
@@ -150,6 +154,9 @@ def chat_anthropic(messages: list, api_key: str):
 
         tool_use = next(b for b in response.content if b.type == "tool_use")
         yield {"tool": tool_use.name}
+        # Keep text written before the tool call separate from the final answer
+        if any(block.type == "text" for block in response.content):
+            yield "\n\n"
         tool_result = run_tool(tool_use.name, tool_use.input)
         messages = messages + [
             {"role": "assistant", "content": response.content},

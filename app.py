@@ -1,15 +1,15 @@
-import os
+import html
 import io
 import json
+import os
 import time
+import anthropic
 import groq
 import streamlit as st
-from groq import RateLimitError, AuthenticationError, BadRequestError, NotFoundError
 from gtts import gTTS
 from chatbot import chat
 from dotenv import load_dotenv
 from pathlib import Path
-from streamlit_mic_recorder import mic_recorder
 from sports_tools import get_nfl_scores, get_nba_scores, get_mlb_scores, get_nhl_scores
 
 
@@ -23,7 +23,22 @@ DETROIT_TEAMS = {
     "nhl": "Detroit Red Wings",
 }
 
-SPORT_EMOJI = {"nfl": "🏈", "nba": "🏀", "mlb": "⚾", "nhl": "🏒"}
+PROVIDERS = {"Groq": "GPT-OSS 120B (Groq)", "Anthropic": "Claude Sonnet (Anthropic)"}
+
+ASSISTANT_AVATAR = ":material/scoreboard:"
+USER_AVATAR = ":material/person:"
+
+SUGGESTED_QUESTIONS = [
+    "How did the Red Wings do in their last game?",
+    "Where are the Pistons in the standings?",
+    "When do the Lions play next?",
+    "Who were the Bad Boys?",
+]
+
+# Both providers raise their own versions of these errors
+RATE_LIMIT_ERRORS = (groq.RateLimitError, anthropic.RateLimitError)
+KEY_ERRORS = (groq.AuthenticationError, anthropic.AuthenticationError)
+MODEL_ERRORS = (groq.APIError, anthropic.APIError)
 
 TOOL_LABELS = {
     "get_nfl_scores": "NFL scores",
@@ -68,37 +83,55 @@ load_dotenv()
 # Must be the first Streamlit call
 st.set_page_config(
     page_title="Detroit Sports Chatbot",
-    page_icon="🦁",
+    page_icon=":material/scoreboard:",
     layout="centered",
 )
 
 st.markdown(
     """
     <style>
-    /* Detroit Lions blue on the main title */
-    h1 { color: #0076B6; }
-
-    /* Lions blue on sidebar headers */
-    section[data-testid="stSidebar"] h2,
-    section[data-testid="stSidebar"] h3 {
-        color: #0076B6;
+    :root {
+        --accent: #00629B;
+        --text: #131A21;
+        --text-muted: #5C6872;
+        --surface: #FFFFFF;
+        --hairline: rgba(19, 26, 33, 0.10);
     }
 
-    /* Score card in sidebar */
+    .intro { color: var(--text-muted); margin: 0 0 24px; }
+
+    /* Scoreboard card: one row per team, scores in a single right-hand column */
     .score-card {
-        background: rgba(0, 118, 182, 0.08);
-        border-left: 3px solid #0076B6;
-        border-radius: 4px;
-        padding: 0.4rem 0.6rem;
-        margin-bottom: 0.4rem;
+        background: var(--surface);
+        border: 1px solid var(--hairline);
+        border-left: 4px solid var(--accent);
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 8px;
     }
-    .score-card .teams { font-weight: 600; font-size: 0.85rem; }
-    .score-card .score { font-size: 1rem; font-weight: 700; color: #0076B6; }
-    .score-card .status { color: #888; font-size: 0.75rem; }
+    .score-card .team {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 0.875rem;
+        line-height: 24px;
+        color: var(--text-muted);
+    }
+    .score-card .team.detroit { color: var(--text); font-weight: 600; }
+    .score-card .points { font-variant-numeric: tabular-nums; }
+    .score-card .status {
+        color: var(--text-muted);
+        font-size: 0.75rem;
+        margin-top: 4px;
+    }
 
-    /* Mobile: reduce side padding */
+    /* Suggested questions read as a list, so their labels align left */
+    .st-key-suggestions button { justify-content: flex-start; text-align: left; min-height: 44px; }
+    .st-key-suggestions button > div { justify-content: flex-start; width: 100%; }
+
     @media (max-width: 768px) {
-        .block-container { padding-left: 0.75rem; padding-right: 0.75rem; }
+        .block-container { padding: 56px 16px 24px; }
+        h1 { font-size: 1.75rem !important; }
     }
     </style>
     """,
@@ -129,77 +162,100 @@ def fetch_detroit_scores() -> list[dict]:
     return detroit_games
 
 
-st.title("Detroit Sports Chatbot")
-
-with st.sidebar:
-    st.header("Settings")
-    provider = st.selectbox("Provider", ["Groq", "Anthropic"])
-
-    if provider == "Groq":
-        server_key = os.environ.get("GROQ_API_KEY", "")
-        st.caption("Get a free key at console.groq.com")
-    else:
-        server_key = os.environ.get("ANTHROPIC_API_KEY", "")
-        st.caption("Get a free key at console.anthropic.com")
-
-    if server_key:
-        # Key exists on the server — use it silently, never expose it to the browser
-        api_key = server_key
-        st.caption("✓ Using server API key")
-    else:
-        # No server key — ask the user for their own
-        api_key = st.text_input(
-            "API Key",
-            type="password",
-            placeholder="Paste your API key here",
+def score_card(game: dict) -> str:
+    """Build the HTML for one scoreboard card, away team first."""
+    rows = ""
+    for side in ("away", "home"):
+        css_class = "team detroit" if game[side] == DETROIT_TEAMS[game["sport"]] else "team"
+        rows += (
+            f'<div class="{css_class}"><span>{html.escape(game[side])}</span>'
+            f'<span class="points">{html.escape(str(game[f"{side}_score"]))}</span></div>'
         )
+    return f'<div class="score-card">{rows}<div class="status">{html.escape(game["status"])}</div></div>'
 
-    voice_enabled = st.checkbox("Voice responses", value=False)
 
-    if st.session_state.get("messages"):
-        if st.button("Clear chat", use_container_width=True):
-            st.session_state.messages = []
-            st.rerun()
-
-    st.divider()
-
-    st.subheader("Today's Detroit Games")
+def show_scores() -> None:
+    """Show the latest game for each Detroit team on today's scoreboards."""
+    st.subheader("Detroit scores")
     detroit_games = fetch_detroit_scores()
     if detroit_games:
-        for game in detroit_games:
-            emoji = SPORT_EMOJI[game["sport"]]
-            st.markdown(
-                f"""<div class="score-card">
-                    <div class="teams">{emoji} {game["away"]} @ {game["home"]}</div>
-                    <div class="score">{game["away_score"]} – {game["home_score"]}</div>
-                    <div class="status">{game["status"]}</div>
-                </div>""",
-                unsafe_allow_html=True,
-            )
+        st.markdown("".join(score_card(game) for game in detroit_games), unsafe_allow_html=True)
     else:
-        st.caption("No Detroit games on the schedule today.")
-
-    if st.button("Refresh scores", use_container_width=True):
+        st.caption("No Detroit games in progress or just finished")
+    if st.button("Refresh scores", width="stretch"):
         fetch_detroit_scores.clear()
         st.rerun()
 
-    st.divider()
-    st.caption("Prompt Engineering")
+
+def show_settings() -> tuple[str, str, bool]:
+    """Show the settings and return (provider, api_key, voice_enabled)."""
+    st.subheader("Settings")
+    provider = st.selectbox("Model", list(PROVIDERS), format_func=PROVIDERS.get)
+    server_key = os.environ.get(f"{provider.upper()}_API_KEY", "")
+    # Always offer this box, so visitors can keep chatting when the shared key runs out
+    visitor_key = st.text_input(
+        "Your own API key (optional)" if server_key else "API key",
+        type="password",
+        key=f"{provider}_visitor_key",
+        help="Used for this session only and never saved",
+    )
+    voice_enabled = st.checkbox("Read answers aloud", value=False)
+    return provider, visitor_key or server_key, voice_enabled
+
+
+def show_eval_score() -> None:
+    """Show the most recent eval result, in either the current or the old format."""
+    st.subheader("Answer quality")
     eval_data = load_eval_score()
-    if eval_data and "pass_rate" in eval_data:
+    if not eval_data:
+        st.caption("Run eval.py to see the current score")
+        return
+    if "pass_rate" in eval_data:
         # Current format: pass/fail judges, stored as a 0-1 pass rate
-        overall_rate = eval_data["pass_rate"]
-        st.progress(overall_rate, text=f"Eval pass rate: {overall_rate:.0%}")
-        run_at = eval_data.get("run_at", "")[:10]
-        st.caption(f"Last run: {run_at} · {eval_data['total_cases']} test cases")
-    elif eval_data:
-        # Older results files used a 1-5 average score
-        score = eval_data["average_score"]
-        st.progress(score / 5, text=f"Eval score: {score:.1f} / 5")
-        run_at = eval_data.get("run_at", "")[:10]
-        st.caption(f"Last run: {run_at} · {eval_data['total_cases']} test cases")
+        st.progress(eval_data["pass_rate"], text=f"Eval pass rate: {eval_data['pass_rate']:.0%}")
     else:
-        st.caption("Run eval.py to see the current score.")
+        # Older results files used a 1-5 average score
+        st.progress(eval_data["average_score"] / 5, text=f"Eval score: {eval_data['average_score']:.1f} / 5")
+    st.caption(f"{eval_data['total_cases']} test questions")
+
+
+def transcribe(audio_file, groq_key: str) -> str:
+    """Turn a voice question into text with Groq Whisper, or return '' on failure."""
+    try:
+        transcription = groq.Groq(api_key=groq_key).audio.transcriptions.create(
+            model="whisper-large-v3",
+            file=("audio.wav", audio_file.getvalue()),
+        )
+        return transcription.text
+    except groq.APIError:
+        st.error("Voice input isn't available right now. Type your question instead.")
+        return ""
+
+
+def choose_suggestion(question: str) -> None:
+    """Remember a clicked suggestion so this run treats it as typed input."""
+    st.session_state.suggested_question = question
+
+
+def show_suggestions() -> None:
+    """Fill the empty first screen with questions that show what the bot can do."""
+    with st.container(key="suggestions"):
+        for question in SUGGESTED_QUESTIONS:
+            st.button(question, on_click=choose_suggestion, args=(question,), width="stretch")
+
+
+with st.sidebar:
+    show_scores()
+    st.divider()
+    provider, api_key, voice_enabled = show_settings()
+    st.divider()
+    show_eval_score()
+
+st.title("Detroit Sports Chatbot")
+st.markdown(
+    '<p class="intro">Live scores, standings and history for the Lions, Tigers, Red Wings and Pistons</p>',
+    unsafe_allow_html=True,
+)
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -210,8 +266,21 @@ if "request_times" not in st.session_state:
 if "pending_input" not in st.session_state:
     st.session_state.pending_input = None
 
+# Voice input is transcribed by Groq, whichever model answers the question
+groq_key = api_key if provider == "Groq" else os.environ.get("GROQ_API_KEY", "")
+submission = st.chat_input("Ask about Detroit sports", accept_audio=bool(groq_key))
+user_input = st.session_state.pop("suggested_question", None)
+if submission and groq_key:
+    # With audio enabled, chat_input returns an object instead of a string
+    user_input = submission.text or (transcribe(submission.audio, groq_key) if submission.audio else "")
+elif submission:
+    user_input = submission
+
+if not st.session_state.messages and not user_input:
+    show_suggestions()
+
 for msg in st.session_state.messages:
-    avatar = "🦁" if msg["role"] == "assistant" else None
+    avatar = ASSISTANT_AVATAR if msg["role"] == "assistant" else USER_AVATAR
     with st.chat_message(msg["role"], avatar=avatar):
         st.write(msg["content"])
 
@@ -222,21 +291,6 @@ if st.session_state.pending_input:
     if col2.button("Resend"):
         st.session_state.pending_input = None
         st.rerun()
-
-user_input = st.chat_input("Ask about Detroit sports...")
-
-# Voice input: record audio, transcribe with Groq Whisper, use as user_input
-audio = mic_recorder(start_prompt="🎤 Speak", stop_prompt="⏹ Stop", key="mic")
-if audio and api_key and provider == "Groq":
-    try:
-        groq_client = groq.Groq(api_key=api_key)
-        transcription = groq_client.audio.transcriptions.create(
-            model="whisper-large-v3",
-            file=("audio.wav", audio["bytes"]),
-        )
-        user_input = transcription.text
-    except AuthenticationError:
-        st.error("Invalid Groq API key — voice input unavailable. Check your key in the sidebar.")
 
 if user_input:
     if not api_key:
@@ -252,17 +306,17 @@ if user_input:
 
         st.session_state.request_times.append(now)
         st.session_state.messages.append({"role": "user", "content": user_input})
-        with st.chat_message("user"):
+        with st.chat_message("user", avatar=USER_AVATAR):
             st.write(user_input)
 
-        with st.chat_message("assistant", avatar="🦁"):
+        with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
             thinking_placeholder = st.empty()
             tool_placeholder = st.empty()
             text_placeholder = st.empty()
             full_text = ""
             tools_called = []
 
-            thinking_placeholder.caption("⏳ Thinking...")
+            thinking_placeholder.caption("Thinking")
 
             try:
                 for chunk in chat(trim_messages(st.session_state.messages), provider.lower(), api_key):
@@ -272,33 +326,29 @@ if user_input:
                         label = TOOL_LABELS.get(chunk["tool"], chunk["tool"])
                         tools_called.append(label)
                         tool_placeholder.caption(
-                            "📡 Fetching live data: " + ", ".join(tools_called)
+                            "Checking live " + ", ".join(tools_called)
                         )
                     else:
                         thinking_placeholder.empty()
                         full_text += chunk
                         text_placeholder.markdown(full_text)
-            except RateLimitError:
+            except RATE_LIMIT_ERRORS:
+                thinking_placeholder.empty()
                 tool_placeholder.empty()
                 text_placeholder.warning(
-                    "The shared API key has hit its daily limit. "
-                    "Get your own free key at [console.groq.com](https://console.groq.com) "
-                    "and paste it in the sidebar — it takes 30 seconds."
+                    "The shared key has reached its limit for now. To keep chatting, get a free key at "
+                    "[console.groq.com](https://console.groq.com) and paste it under Settings in the sidebar."
                 )
                 st.stop()
-            except AuthenticationError:
+            except KEY_ERRORS:
+                thinking_placeholder.empty()
                 tool_placeholder.empty()
-                text_placeholder.error(
-                    "Invalid API key. Please check your key and try again. "
-                    "Get a free key at [console.groq.com](https://console.groq.com)."
-                )
+                text_placeholder.error("That API key didn't work. Check it under Settings in the sidebar.")
                 st.stop()
-            except (BadRequestError, NotFoundError):
+            except MODEL_ERRORS:
+                thinking_placeholder.empty()
                 tool_placeholder.empty()
-                text_placeholder.error(
-                    "The Groq model is currently unavailable. "
-                    "Switch to **Anthropic** in the sidebar to keep chatting."
-                )
+                text_placeholder.error("This model isn't available right now. Choose the other one under Settings.")
                 st.stop()
 
             # Clear tool indicator once response is complete
@@ -314,3 +364,12 @@ if user_input:
                 st.audio(audio_buffer, format="audio/mp3", autoplay=True)
 
         st.session_state.messages.append({"role": "assistant", "content": response_text})
+        # Redraw from history, or this answer shows twice while the next one loads.
+        # Skip it when reading aloud, because a redraw would stop the audio.
+        if not voice_enabled:
+            st.rerun()
+
+# Shown after an answer, so the button appears as soon as there is a chat to clear
+if st.session_state.messages and st.button("Clear chat", type="tertiary", icon=":material/delete:"):
+    st.session_state.messages = []
+    st.rerun()

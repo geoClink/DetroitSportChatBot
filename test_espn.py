@@ -4,6 +4,7 @@ Run with: python -m pytest test_espn.py -v
 """
 import pytest
 from sports_tools import (
+    _to_detroit_date,
     get_nfl_scores,
     get_nba_scores,
     get_mlb_scores,
@@ -83,3 +84,16 @@ def test_schedule_entry_has_required_keys():
             assert "home" in game
             assert "away" in game
             break
+
+
+def test_evening_game_keeps_its_detroit_date():
+    # 7:30 PM on Dec 15 in Detroit is already Dec 16 in UTC
+    assert _to_detroit_date("2026-12-16T00:30Z") == "2026-12-15 (Tuesday)"
+    assert _to_detroit_date("2026-12-13") == "2026-12-13"
+
+
+def test_standings_are_sorted_by_official_seed():
+    standings = get_standings("nba")
+    eastern_seeds = [int(row["conference_seed"]) for row in standings if row["conference"] == "Eastern Conference"]
+    assert eastern_seeds == sorted(eastern_seeds)
+    assert len(eastern_seeds) == 15

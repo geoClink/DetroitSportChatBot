@@ -1,8 +1,7 @@
 anthropic
-streamlit
+streamlit>=1.52
 requests
 python-dotenv
 groq
-streamlit-mic-recorder
 gTTS
 pytest

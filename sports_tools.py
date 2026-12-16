@@ -34,10 +34,10 @@ def _fetch_espn(url: str) -> dict:
     return data
 
 
-def _to_detroit_time(espn_date: str) -> str:
-    """Convert an ESPN UTC timestamp like '2026-04-01T17:10Z' to Detroit local time.
+def _parse_espn_date(espn_date: str) -> datetime | None:
+    """Parse an ESPN UTC timestamp like '2026-04-01T17:10Z' into Detroit local time.
 
-    Returns '' if the timestamp is missing or in an unexpected format, so a
+    Returns None if the timestamp is missing or in an unexpected format, so a
     bad date never breaks the whole tool result.
     """
     for timestamp_format in ("%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M:%SZ"):
@@ -45,9 +45,24 @@ def _to_detroit_time(espn_date: str) -> str:
             utc_time = datetime.strptime(espn_date, timestamp_format).replace(tzinfo=timezone.utc)
         except (TypeError, ValueError):
             continue
-        local_time = utc_time.astimezone(DETROIT_TIMEZONE)
-        return local_time.strftime("%a %b %d, %I:%M %p %Z").replace(" 0", " ")
-    return ""
+        return utc_time.astimezone(DETROIT_TIMEZONE)
+    return None
+
+
+def _to_detroit_time(espn_date: str) -> str:
+    """Format an ESPN timestamp as a Detroit start time, or '' if it can't be parsed."""
+    local_time = _parse_espn_date(espn_date)
+    return local_time.strftime("%a %b %d, %I:%M %p %Z").replace(" 0", " ") if local_time else ""
+
+
+def _to_detroit_date(espn_date: str) -> str:
+    """Return the Detroit calendar date of a game, such as '2026-12-15 (Tuesday)'.
+
+    Evening games in Detroit fall on the next day in UTC, so cutting the date
+    out of the raw timestamp would report them a day late.
+    """
+    local_time = _parse_espn_date(espn_date)
+    return local_time.strftime("%Y-%m-%d (%A)") if local_time else espn_date[:10]
 
 
 def _get_scores(sport_path: str, league: str) -> list:
@@ -115,13 +130,18 @@ def get_standings(sport: str) -> list:
             standings.append(
                 {
                     "team": team.get("displayName", ""),
-                    "wins": stats.get("wins", stats.get("wins", "0")),
+                    # ESPN's own ranking, which already applies the league's tiebreakers
+                    "conference_seed": stats.get("playoffSeed", ""),
+                    # Supplied so the model never has to subtract records itself
+                    "games_behind_leader": stats.get("gamesBehind", ""),
+                    "wins": stats.get("wins", "0"),
                     "losses": stats.get("losses", "0"),
                     "conference": conference.get("name", ""),
                     "is_detroit": team.get("displayName", "") == detroit_team,
                 }
             )
-    return standings
+    # ESPN lists teams in no useful order, so sort each conference by seed
+    return sorted(standings, key=lambda row: (row["conference"], int(row["conference_seed"] or 99)))
 
 
 def get_schedule(sport: str) -> list:
@@ -202,7 +222,7 @@ def get_recent_results(sport: str) -> list:
             result = "?"
         completed.append(
             {
-                "date": event.get("date", "")[:10],
+                "date": _to_detroit_date(event.get("date", "")),
                 "opponent": opp["team"]["displayName"],
                 # Name both sides outright so the model never has to infer them
                 "home_team": home["team"]["displayName"],
@@ -548,7 +568,7 @@ tools = [
     },
     {
         "name": "get_standings",
-        "description": "Get current standings for a Detroit team's sport. Use sport='nfl' for Lions, 'mlb' for Tigers, 'nhl' for Red Wings, 'nba' for Pistons.",
+        "description": "Get current standings for a Detroit team's sport, with each team's official conference_seed. Use sport='nfl' for Lions, 'mlb' for Tigers, 'nhl' for Red Wings, 'nba' for Pistons.",
         "input_schema": {
             "type": "object",
             "properties": {
